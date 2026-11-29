@@ -1,16 +1,71 @@
-add_rules("mode.debug", "mode.release", "mode.coverage")
+set_languages("c++20")
+set_version("1.0.4")
+
+-- MSVC has no gcov runtime, so only add the coverage mode where it can work.
+if is_plat("windows") then
+    add_rules("mode.debug", "mode.release")
+else
+    add_rules("mode.debug", "mode.release", "mode.coverage")
+end
+
 add_requires("doctest", "fmt", "nanobench", "spdlog")
 
-set_languages("c++20")
-add_includedirs("include", "../digraphx-fast/include", "../ellalgo-cpp/include")
+-- ---------------------------------------------------------------------------
+-- Options (mirror the CMake configuration)
+-- ---------------------------------------------------------------------------
+option("tests")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Build the doctest suite")
 
-if is_mode("release") then
-    set_optimize("fastest")
+option("benchmarks")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the nanobench micro-benchmarks")
+
+option("native")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Tune release builds for the host CPU")
+
+-- Coverage is gcov-based (GCC/Clang). MSVC has no gcov runtime, so warn instead
+-- of silently pretending the build is instrumented.
+if is_mode("coverage") and is_plat("windows") then
+    print("warning: coverage mode requires GCC/Clang (gcov); MSVC builds will not be instrumented")
 end
 
-if is_plat("windows") then
-    add_cxflags("/EHsc /utf-8 /W4 /WX /wd4702", {force = true})
+-- xmake scopes root-level target settings to the most recent option(), so the
+-- settings shared by every target live here and are applied inside each target.
+function project_settings()
+    add_includedirs("include", "../digraphx-fast/include", "../ellalgo-cpp/include")
+
+    if is_mode("release") then
+        set_optimize("fastest")
+    end
+
+    -- Host-native tuning is opt-in: it makes binaries non-portable and builds
+    -- non-reproducible, so it is off by default.
+    if is_plat("windows") then
+        add_cxflags("/EHsc /utf-8 /W4 /WX /wd4702", {force = true})
+        if is_mode("release") and has_config("native") then
+            add_cxflags("/arch:AVX2", {force = true})
+        end
+    else
+        if is_mode("release") and has_config("native") then
+            add_cxflags("-march=native", "-mtune=native", {force = true})
+        end
+    end
 end
+
+-- ---------------------------------------------------------------------------
+-- Library target (header-only)
+-- ---------------------------------------------------------------------------
+target("NetOptimFast")
+    set_kind("headeronly")
+    add_headerfiles("include/(netoptim_fast/**.hpp)")
+    add_includedirs("include", {public = true})
+    add_rules("utils.install.cmake_importfiles")
+    project_settings()
 
 -- ellalgo-cpp cutting-plane driver lives there
 local ellalgo_dir = path.join(os.projectdir(), "../ellalgo-cpp")
@@ -22,13 +77,31 @@ target("EllAlgo")
     add_files(path.join(ellalgo_dir, "source/*.cpp"))
     add_packages("fmt", "spdlog")
     set_group("Dependencies")
+    project_settings()
 
-target("test_netoptim_fast")
-    add_deps("EllAlgo")
-    add_files("test/source/*.cpp")
-    add_packages("doctest")
-    add_tests("default")
+-- ---------------------------------------------------------------------------
+-- Tests
+-- ---------------------------------------------------------------------------
+if has_config("tests") then
+    target("test_netoptim_fast")
+        set_kind("binary")
+        add_deps("NetOptimFast", "EllAlgo")
+        add_files("test/source/*.cpp")
+        add_packages("doctest")
+        add_tests("default")
+        project_settings()
+end
 
-target("BM_network_oracle")
-    add_files("bench/BM_network_oracle.cpp")
-    add_packages("nanobench", "fmt")
+-- ---------------------------------------------------------------------------
+-- Benchmarks: one target per bench/*.cpp, matching the CMake glob
+-- ---------------------------------------------------------------------------
+if has_config("benchmarks") then
+    for _, bench_file in ipairs(os.files("bench/*.cpp")) do
+        local bench_name = path.basename(bench_file)
+        target(bench_name)
+            set_kind("binary")
+            add_files(bench_file)
+            add_packages("nanobench", "fmt")
+            project_settings()
+    end
+end

@@ -32,6 +32,25 @@ the oracles are Strategy instances, the driver is the Context).
 
 ## Usage
 
+### Build with xmake
+
+An equivalent `xmake.lua` is provided for the [xmake](https://xmake.io) build system.
+Its options mirror the CMake switches. The sibling repositories `digraphx-fast` and
+`ellalgo-cpp` must be checked out next to this repo.
+
+```bash
+xmake f -m release -y                  # configure
+xmake -y                              # build the test suite
+xmake test -v                         # run the doctest suite
+
+# optional targets
+xmake f -m release -y --benchmarks=y  # build every bench/*.cpp
+xmake install -o staging              # install headers + CMake package files
+```
+
+`--native=y` enables `-march=native` / `/arch:AVX2` for release builds; it is off
+by default so that artifacts stay portable.
+
 ### Build and run test suite
 
 Use the following commands from the project's root directory to run the test suite.
